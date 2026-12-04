@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ tabs[tab] }} · InfoScout</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body data-busy="{{ 'true' if busy else 'false' }}">
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro project_options(chosen) %}
+  {% for item in projects %}<option value="{{ item.id }}" {{ 'selected' if item.id == chosen else '' }}>{{ item.name }}</option>{% endfor %}
+{% endmacro %}
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="{{ url_for('page') }}">InfoScout</a>
+    <nav aria-label="Разделы">
+      {% for key, label in tabs.items() %}<a class="nav-link {{ 'current' if tab == key else '' }}" href="{{ url_for('page', tab=key) }}" {% if tab == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </aside>
+  <main class="main">
+    <h1 class="sr-only">{{ tabs[tab] }}</h1>
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      <p class="notice {{ 'error' if category == 'error' else '' }}" role="status">{{ message }}</p>
+    {% endfor %}
+    {% if busy %}<p class="notice" role="status"><span class="dot"></span> Фоновая задача выполняется</p>
+    {% elif tab == 'sources' and settings.last_collection_status %}
+      <p class="notice" role="status">{{ settings.last_collection_status }}</p>
+    {% elif tab == 'model' and settings.last_analysis_status %}
+      <p class="notice" role="status">{{ settings.last_analysis_status }}</p>
+    {% endif %}
+
+    {% if tab == 'feed' %}
+      <div class="workspace">
+        <section class="workspace-section workspace-secondary feed-controls" aria-labelledby="feed-filters-title">
+          <h2 id="feed-filters-title">Фильтры</h2>
+          <form class="form feed-filters" id="feed-filter" action="{{ url_for('page', tab='feed') }}" method="get">
+            <label>Проект<select name="project"><option value="">Все отслеживаемые</option>{{ project_options(selected) }}</select></label>
+            <input type="hidden" name="view" value="{{ view }}">
+            <noscript><div><button>Показать</button></div></noscript>
+          </form>
+          {% if assessment %}
+          <p class="assessment-summary">Оценено {{ assessment.checked }} из {{ counts.posts }} · Полезных {{ assessment.useful }}</p>
+          {% endif %}
+          <dl class="metrics">
+            <div><dt>Публикации</dt><dd>{{ counts.posts }}</dd></div>
+            <div><dt>Проекты</dt><dd>{{ counts.projects }}</dd></div>
+            <div><dt>Источники</dt><dd>{{ counts.sources }}</dd></div>
+          </dl>
+        </section>
+        <section class="workspace-section feed-publications" aria-labelledby="publications-title">
+          <header class="section-header">
+            <h2 id="publications-title">Публикации</h2>
+            {% if tracked_count %}
+            <form action="{{ url_for('job_run', job='analyze') }}" method="post">
+              {{ token() }}<input type="hidden" name="project" value="{{ selected if selected is not none else '' }}">
+              <input type="hidden" name="view" value="{{ view }}">
+              <button class="primary" {{ 'disabled' if busy else '' }}>Оценить для отслеживаемых</button>
+            </form>
+            {% endif %}
+          </header>
+          <nav class="feed-views" aria-label="Оценка публикаций">
+            {% for value, label in [('useful','Полезные'), ('unchecked','Без оценки'), ('rejected','Отклонённые'), ('all','Все')] %}
+            <a href="{{ url_for('page', tab='feed', project=selected, view=value) }}" {% if value == view %}aria-current="page"{% endif %}>{{ label }}</a>
+            {% endfor %}
+          </nav>
+          {% if posts %}
+            {% for post in posts %}
+              <article class="post">
+                <div class="post-meta"><span>{% if post.source.startswith('rss:') %}RSS · {{ post.source[4:].split('/')[2] }}{% else %}GitHub · {{ post.source[7:] }}{% endif %} · {{ post.published[:10] }}</span>
+                  {% if post.useful == 1 %}<span class="badge good">Полезно</span>
+                  {% elif post.useful == 0 %}<span class="badge">Отклонено</span>
+                  {% elif post.reviewed %}<span class="badge">Оценено частично</span>
+                  {% else %}<span class="badge">Без оценки</span>{% endif %}
+                </div>
+                <h3>{{ post.title }}</h3>
+                <p class="post-body">{{ post.body | truncate(380, false, '…') }}</p>
+                {% for review in reviews.get(post.id, ()) %}
+                  <div class="analysis">
+                    {% if selected is none %}<a class="review-project" href="{{ url_for('page', tab='feed', project=review.project_id, view=view) }}">{{ review.project_name }}</a>{% endif %}
+                    {% if review.target %}<strong>{{ review.target }}</strong>{% endif %}
+                    <p>{{ review.reason }}</p>{% if review.evidence %}<blockquote>{{ review.evidence }}</blockquote>{% endif %}
+                  </div>
+                {% endfor %}
+                <div class="actions">
+                  <a href="{{ post.url }}" target="_blank" rel="noopener noreferrer">Оригинал</a>
+                </div>
+              </article>
+            {% endfor %}
+          {% else %}
+          <section class="empty">
+            <span class="empty-mark" aria-hidden="true"></span>
+          {% if not counts.posts %}
+          <h3>Здесь пока нет публикаций</h3>
+          {% elif view == 'useful' and not tracked_count and selected is none %}
+          <h3>Нет отслеживаемых проектов</h3>
+          {% elif view == 'useful' and assessment %}
+          <h3>{{ 'Полезных публикаций пока нет' if assessment.checked else 'Для проекта пока нет оценок' }}</h3>
+          {% else %}
+          <h3>Нет публикаций с этим фильтром</h3>
+          {% endif %}
+            {% if not counts.posts %}
+            <div class="actions">
+              <a class="button primary" href="{{ url_for('page', tab='sources') }}">Добавить источник</a>
+            </div>
+          {% elif view == 'useful' and not tracked_count and selected is none %}
+          <div class="actions"><a href="{{ url_for('page', tab='projects') }}">Выбрать проекты</a></div>
+          {% elif view == 'useful' and assessment and assessment.rejected %}
+          <div class="actions">
+            <a href="{{ url_for('page', tab='feed', project=selected, view='rejected') }}">Посмотреть отклонённые</a>
+          </div>
+            {% endif %}
+          </section>
+          {% endif %}
+        </section>
+      </div>
+    {% elif tab == 'projects' %}
+      <div class="workspace">
+        <section class="workspace-section" aria-labelledby="project-form-title">
+          {% if deleting %}
+          <h2 id="project-form-title">Удалить проект?</h2>
+          <p>«{{ deleting.name }}» и его оценки будут удалены. Собранные публикации останутся.</p>
+          <form method="post" action="{{ url_for('project_delete') }}" class="actions inline-form">
+            {{ token() }}<input type="hidden" name="id" value="{{ deleting.id }}">
+            <button class="danger" name="confirm" value="yes">Удалить проект</button>
+            <a href="{{ url_for('page', tab='projects', edit=deleting.id) }}">Отмена</a>
+          </form>
+          {% else %}
+          <h2 id="project-form-title">{{ 'Редактировать проект' if project else 'Новый проект' }}</h2>
+          <form method="post" action="{{ url_for('project_save') }}" class="form workspace-form">
+            {{ token() }}{% if edited %}<input type="hidden" name="id" value="{{ edited.id }}">{% endif %}
+            <label>Название<input name="name" required maxlength="120" value="{{ project.name if project else '' }}"></label>
+            <label>Текущие задачи<textarea name="tasks" rows="4" maxlength="2000" placeholder="По одной задаче на строку">{{ project.tasks | join('\n') if project else '' }}</textarea></label>
+            <label>Цели<textarea name="goals" rows="3" maxlength="2000" placeholder="По одной цели на строку">{{ project.goals | join('\n') if project else '' }}</textarea></label>
+            <label>Технологии<textarea name="technologies" rows="3" maxlength="2000" placeholder="По одной технологии на строку">{{ project.technologies | join('\n') if project else '' }}</textarea></label>
+            <div class="actions"><button class="primary">Сохранить проект</button>{% if project %}<a href="{{ url_for('page', tab='projects') }}">Новый проект</a>{% endif %}</div>
+          </form>
+          {% endif %}
+        </section>
+        <section class="workspace-section workspace-secondary" aria-labelledby="project-list-title">
+          <h2 id="project-list-title">Ваши проекты</h2>
+          <div class="list">
+            {% for item in projects %}
+              <div class="list-row project-row">
+                <strong>{{ item.name }}</strong>
+                <div class="actions">
+                  <form method="post" action="{{ url_for('project_track') }}" class="project-tracking">
+                    {{ token() }}<input type="hidden" name="id" value="{{ item.id }}">
+                    {% if edited %}<input type="hidden" name="edit" value="{{ edited.id }}">{% endif %}
+                    <label class="check"><input type="checkbox" name="tracked" aria-label="Отслеживать проект: {{ item.name }}" {{ 'checked' if item.tracked else '' }}> Отслеживать</label>
+                    <noscript><button class="quiet">Сохранить</button></noscript>
+                  </form>
+                  <a href="{{ url_for('page', tab='projects', edit=item.id) }}" {% if edited and item.id == edited.id %}aria-current="true"{% endif %}>Изменить</a>
+                  <a href="{{ url_for('page', tab='projects', delete=item.id) }}">Удалить</a>
+                </div>
+              </div>
+            {% else %}<p class="muted">Проектов пока нет.</p>{% endfor %}
+          </div>
+        </section>
+      </div>
+    {% elif tab == 'sources' %}
+      <div class="workspace">
+        <section class="workspace-section" aria-labelledby="source-form-title">
+          <h2 id="source-form-title">Добавить источник</h2>
+          <form method="post" action="{{ url_for('source_save') }}" class="form workspace-form">
+            {{ token() }}
+            <label>Тип<select id="source-kind" name="kind"><option value="rss">RSS / Atom</option><option value="github">Релизы GitHub</option></select></label>
+            <label>Адрес<input id="source-address" name="channel" maxlength="1600" required placeholder="https://example.org/feed.xml"></label>
+            <div><button class="primary">Сохранить источник</button></div>
+          </form>
+          <section class="workspace-group" aria-labelledby="source-list-title">
+            <h2 id="source-list-title">Подключённые источники</h2>
+            <div class="list">
+            {% for source in sources %}
+              <div class="list-row">
+                {% if source.kind == 'rss' %}<a href="{{ source.username[4:] }}" target="_blank" rel="noopener noreferrer">RSS · {{ source.username[4:] }}</a>
+                {% else %}<a href="https://github.com/{{ source.username[7:] }}/releases" target="_blank" rel="noopener noreferrer">GitHub · {{ source.username[7:] }}</a>{% endif %}
+                <form method="post" action="{{ url_for('source_remove') }}">{{ token() }}<input type="hidden" name="id" value="{{ source.id }}"><button class="quiet">Отключить</button></form>
+              </div>
+            {% else %}<p class="muted">Источников пока нет.</p>{% endfor %}
+            </div>
+          </section>
+        </section>
+        <section class="workspace-section workspace-secondary" aria-labelledby="schedule-title">
+          <header class="section-header">
+            <h2 id="schedule-title">Расписание</h2>
+            <form action="{{ url_for('job_run', job='collect') }}" method="post">
+              {{ token() }}<button {{ 'disabled' if busy else '' }}>Собрать сейчас</button>
+            </form>
+          </header>
+          <p class="muted">{{ ('Следующий сбор ' ~ next_run) if next_run else 'Автоматический сбор выключен' }}</p>
+          <form method="post" action="{{ url_for('schedule_save') }}" class="form workspace-form">
+            {{ token() }}
+            <label>Интервал в минутах<input type="number" name="minutes" min="0" max="10080" required value="{{ settings.interval_minutes }}"></label>
+            <p class="hint">5–10 080 минут · 0 — выключено</p>
+            <label class="check"><input type="checkbox" name="auto_analyze" {{ 'checked' if settings.auto_analyze else '' }}> Оценивать публикации после сбора</label>
+            <div><button class="primary">Сохранить расписание</button></div>
+          </form>
+        </section>
+      </div>
+    {% elif tab == 'model' %}
+      <div class="workspace">
+        <section class="workspace-section" aria-labelledby="model-settings-title">
+          <h2 id="model-settings-title">Настройки анализа</h2>
+          <form id="refresh-models" method="get" action="{{ url_for('page', tab='model') }}"></form>
+          <form method="post" action="{{ url_for('model_save') }}" class="model-form">
+            {{ token() }}
+            <div class="model-setting">
+              <label for="ollama-model">Модель Ollama</label>
+              <div class="model-picker">
+                <select id="ollama-model" name="model" required>
+                  {% if selected_model not in installed_models %}
+                  <option value="" selected disabled>{{ settings.model }} · {{ 'не установлена' if ollama_online else 'недоступна' }}</option>
+                  {% endif %}
+                  {% for name in installed_models %}
+                  <option value="{{ name }}" {{ 'selected' if name == selected_model else '' }}>{{ name }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" form="refresh-models" aria-label="Обновить список моделей">Обновить</button>
+              </div>
+            </div>
+            <div class="model-setting model-save"><button class="primary">Сохранить настройки</button></div>
+          </form>
+        </section>
+        <section class="workspace-section workspace-secondary" aria-labelledby="model-check-title">
+          <h2 id="model-check-title">Диагностика</h2>
+          <div class="model-connection">
+            <strong>Ollama</strong>
+            <span class="model-connection-state{{ ' online' if ollama_online else '' }}">
+              {{ 'Сервер отвечает' if ollama_online else 'Сервер недоступен' }}
+            </span>
+            {% if model_status %}<p class="model-test-status">{{ model_status }}</p>{% endif %}
+          </div>
+          <form method="post" action="{{ url_for('model_test') }}" class="model-test" id="model-test">
+            {{ token() }}
+            <p id="model-test-status" role="status" class="model-test-status{{ ' passed' if analysis_check.passed else ' failed' if analysis_check.status else '' }}">{{ analysis_check.status or 'Проверка ещё не запускалась' }}</p>
+            <button>Проверить анализ</button>
+          </form>
+        </section>
+      </div>
+    {% endif %}
+  </main>
+</div>
+</body>
+</html>
